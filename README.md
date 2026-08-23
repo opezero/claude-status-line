@@ -1,6 +1,6 @@
 # Claude Code Enhanced Status Line
 
-Claude Code 用のカスタムステータスラインスクリプトです。ターミナル下部に、モデル・コンテキスト使用量・レートリミット・Git 状態を 2 行で表示します。Max などの定額プランを前提に、「残りどれだけ使えるか」を判断できることを目的にしています。
+Claude Code 用のカスタムステータスラインです。Go 実装とシェル実装を同梱しています。ターミナル下部に、モデル・コンテキスト使用量・レートリミット・Git 状態を 2 行で表示します。Max などの定額プランを前提に、「残りどれだけ使えるか」を判断できることを目的にしています。
 
 ## 表示イメージ
 
@@ -23,24 +23,55 @@ Claude Code 用のカスタムステータスラインスクリプトです。�
 
 バーは Unicode のブロック要素（`█▉▊▋▌▍▎▏` と `─`）で描いています。アイコンは Nerd Fonts を使いますが、`USE_ICONS=0` で無効化できます。
 
+## 2 つの実装
+
+同じ表示を Go とシェルの 2 通りで用意しています。出力は同一で、`scripts/compare.sh` が 31 ケースで一致を検証しています。
+
+| | Go 版（`claude-status-line`） | シェル版（`shell/statusline.sh`） |
+|---|---|---|
+| 外部依存 | `git` のみ | `jq` と `git` |
+| 配布 | アーキテクチャ別のバイナリ | ファイルを 1 つコピーするだけ |
+| 設定の変更 | 環境変数 | スクリプト冒頭を書き換え |
+| 1 回の実行時間（git 無し） | 2.4ms | 17.8ms |
+| 1 回の実行時間（git 有り） | 24.4ms | 33.5ms |
+
+実行時間は同じ入力を 50 回流した平均（Apple Silicon / macOS）。**リポジトリ内では git の呼び出しが支配的**なので、言語を変えても劇的には速くなりません。Go 版の実利は `jq` が不要になることと、次の 2 点です。
+
+- **プロジェクト名を表示幅で詰める** — シェル版の `${#proj}` は文字数しか数えられないため、日本語を含むリポジトリ名では桁が溢れて折り返していました。Go 版は East Asian Wide を 2 桁として数えます。
+- **端末幅を確実に取る** — ステータスラインは標準出力をパイプで受け取られた状態で起動されるので、シェル版が使う `tput cols` は端末ではなく terminfo の既定値（多くは 80）を返します。Go 版は制御端末に `ioctl(TIOCGWINSZ)` を投げて実際の桁数を読みます。
+
 ## 必要なもの
 
-- **bash 4 以降**（macOS 標準の bash 3.2 でも動作します）
+**Go 版**
+
+- **Go 1.27 以降**（ビルド時のみ） — 依存モジュールはありません。標準ライブラリだけで動きます。
+- **git**（任意） — リポジトリ内にいるときのみ Git 情報を表示します。
+
+**シェル版**
+
+- **bash**（macOS 標準の bash 3.2 でも動作します）
 - **jq** — JSON のパースに使用します。
   - macOS: `brew install jq`
   - Debian/Ubuntu: `sudo apt install jq`
-- **git**（任意） — リポジトリ内にいるときのみ Git 情報を表示します。
-- **truecolor 対応ターミナル**（任意） — Ghostty / iTerm2 / WezTerm など。非対応でも 8 色にフォールバックします。
-- **Nerd Fonts**（任意） — アイコン表示に使います。無い環境では `USE_ICONS=0` にしてください。
+- **git**（任意）
+
+**共通（任意）**
+
+- **truecolor 対応ターミナル** — Ghostty / iTerm2 / WezTerm など。非対応でも 8 色にフォールバックします。
+- **Nerd Fonts** — アイコン表示に使います。無い環境では `USE_ICONS=0` にしてください。
 
 ## インストール
 
-1. スクリプトを `~/.claude/statusline.sh` として保存します。
+### Go 版
+
+1. ビルドして `~/.claude/` に置きます。
 
    ```bash
-   cp statusline.sh ~/.claude/statusline.sh
-   chmod +x ~/.claude/statusline.sh
+   ./scripts/build.sh
+   cp claude-status-line ~/.claude/claude-status-line
    ```
+
+   `go install github.com/opezero/claude-status-line@latest` でも入ります（`$(go env GOPATH)/bin/claude-status-line`）。
 
 2. `~/.claude/settings.json` に以下を追加します（既存の設定があれば `statusLine` キーをマージしてください）。
 
@@ -48,12 +79,31 @@ Claude Code 用のカスタムステータスラインスクリプトです。�
    {
      "statusLine": {
        "type": "command",
-       "command": "~/.claude/statusline.sh"
+       "command": "~/.claude/claude-status-line"
      }
    }
    ```
 
 3. Claude Code を再起動すると、ターミナル下部にステータスラインが表示されます。
+
+他のマシン向けに書き出すときは GOOS/GOARCH を渡します（`dist/` に出ます）。
+
+```bash
+./scripts/build.sh darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
+```
+
+ビルドオプションは `-trimpath -ldflags="-s -w"` と `CGO_ENABLED=0` です。4.0MB → 2.6MB になります。
+
+### シェル版
+
+1. スクリプトを `~/.claude/statusline.sh` として保存します。
+
+   ```bash
+   cp shell/statusline.sh ~/.claude/statusline.sh
+   chmod +x ~/.claude/statusline.sh
+   ```
+
+2. settings.json の `command` を `~/.claude/statusline.sh` にします。
 
 ## 表示項目
 
@@ -146,21 +196,36 @@ Claude Code 用のカスタムステータスラインスクリプトです。�
 
 ## 端末幅への対応
 
-`COLUMNS` または `tput cols` で幅を取得し、狭い端末では優先度の低い情報から順に落とします。
+端末の桁数を取得し、狭い端末では優先度の低い情報から順に落とします。Go 版は `COLUMNS` → 制御端末への `ioctl(TIOCGWINSZ)` の順に、シェル版は `COLUMNS` → `tput cols` の順に見て、取れなければ 80 桁とみなします。
 
 | 幅 | 落とすもの |
 |---|---|
 | 72 桁未満 | レートリミットのリセット時刻（ただし 85% 超なら残す） |
-| 62 桁未満 | Effort 表示、バーを縮小（12→8 / 5→4 マス）、プロジェクト名を 14 文字に |
-| 52 桁未満 | 変更行数、バーをさらに縮小（8→6 / 4→3 マス）、プロジェクト名を 12 文字に、**アイコン** |
+| 62 桁未満 | Effort 表示、バーを縮小（12→8 / 5→4 マス）、プロジェクト名を 14 桁に |
+| 52 桁未満 | 変更行数、バーをさらに縮小（8→6 / 4→3 マス）、プロジェクト名を 12 桁に、**アイコン** |
 
-これとは別に、枯渇ペース警告が出ているときは幅に関係なく変更行数を省きます。両方の枠で警告が出る最悪ケースでは、プロジェクト名も 12 文字に詰めます。
+これとは別に、枯渇ペース警告が出ているときは幅に関係なく変更行数を省きます。両方の枠で警告が出る最悪ケースでは、プロジェクト名も 12 桁に詰めます。
 
 80 桁での実測は 1 行目 41〜51 桁 / 2 行目 66〜76 桁です（76 桁は 5h・7d 枠がともに 100% で警告が 2 つ出る最悪ケース）。
 
 ## 設定
 
-スクリプト冒頭の変数で調整できます。
+**Go 版**は環境変数で指定します。settings.json のコマンド側に書けます。
+
+```json
+"command": "USE_ICONS=0 CTX_BAR_CELLS=8 ~/.claude/claude-status-line"
+```
+
+| 環境変数 | 既定値 | 内容 |
+|---|---|---|
+| `CTX_BAR_CELLS` | 12 | コンテキストバーのマス数 |
+| `RL_BAR_CELLS` | 5 | レートリミットバーのマス数 |
+| `CTX_WARN` | 90 | この % 以上でコンテキストを強調 |
+| `RL_WARN` | 85 | この % 以上でレートリミットを強調 |
+| `PROJ_MAXLEN` | 24 | プロジェクト名の最大表示幅 |
+| `USE_ICONS` | 1 | 0 にするとアイコンを出さない |
+
+**シェル版**はスクリプト冒頭の変数を書き換えます。
 
 ```bash
 CTX_BAR_CELLS=12       # コンテキストバーのマス数
@@ -176,30 +241,60 @@ I_GIT=""            # U+E0A0  powerline branch
 I_TIME=""           # U+F017  clock
 ```
 
-`NO_COLOR` 環境変数を設定すると、すべての色とエスケープシーケンスを出力しません。
+アイコンのグリフを差し替えたいときは、Go 版は `internal/statusline/config.go` の定数を、シェル版は `I_*` 変数を編集します。
+
+`NO_COLOR` 環境変数を設定すると、両実装ともすべての色とエスケープシーケンスを出力しません。
 
 ## 仕組み
 
-Claude Code はステータスラインコマンドに対し、セッション情報を JSON として標準入力で渡します。スクリプトはこれを `jq` の**1 回の呼び出し**でパースし、整形して標準出力に表示します。
+Claude Code はステータスラインコマンドに対し、セッション情報を JSON として標準入力で渡します。Go 版は `encoding/json` で、シェル版は `jq` の**1 回の呼び出し**でこれをパースし、整形して標準出力へ 2 行書き出します。入力が空だったり壊れた JSON だったりしたときは、どちらも何も出さずに終了します（本体の表示を邪魔しないため）。
+
+Go 版は git の 3 つの呼び出し（`rev-parse` / `branch` / `status`）を並行に走らせ、行の組み立てと重ねています。`status` には `--no-optional-locks` を付けているので、ステータスラインの更新が利用者の git 操作と `index.lock` を奪い合うことはありません。
 
 利用可能なフィールドを確認したいときは、`settings.json` のコマンドを次のようにすると生 JSON を保存できます。
 
 ```json
-"command": "tee ~/.claude/.sl_debug_input.json | ~/.claude/statusline.sh"
+"command": "tee ~/.claude/.sl_debug_input.json | ~/.claude/claude-status-line"
 ```
 
 ```bash
 jq . ~/.claude/.sl_debug_input.json
 ```
 
+## リポジトリ構成
+
+```
+main.go                       エントリポイント
+go.mod
+internal/statusline/          Go 実装
+  statusline.go                 入力の読み取りと全体の組み立て
+  input.go                      JSON から描画用の値を取り出す
+  render.go                     2 行の組み立て
+  theme.go                      配色とバー
+  format.go                     数値・時間・ペース比の整形
+  width.go                      表示幅の計算と詰め
+  git.go                        Git 状態の取得
+  term_unix.go / term_other.go  端末幅の取得
+shell/statusline.sh           シェル版
+scripts/build.sh              配布用ビルド
+scripts/compare.sh            2 実装の出力が一致するかの検証
+```
+
+開発時は次を通しておきます。
+
+```bash
+go test ./...          # 単体テストとレンダリングのゴールデンテスト
+./scripts/compare.sh   # シェル版との出力一致（jq が必要）
+```
+
 ## トラブルシューティング
 
-- **何も表示されない** — `jq` がインストールされているか確認してください。入力が空・不正な JSON のときは何も表示せず終了します。
+- **何も表示されない** — シェル版なら `jq` がインストールされているか確認してください。どちらの実装も、入力が空・不正な JSON のときは何も表示せず終了します。
 - **色が出ない / 色が汚い** — truecolor 非対応ターミナルでは 8 色にフォールバックします。`COLORTERM=truecolor` が設定されているか確認してください。
 - **バーが豆腐（□）になる** — フォントに Unicode ブロック要素（U+2588〜U+258F）が無い環境です。等幅フォントであればほぼ収録されています。
-- **アイコンが豆腐（□）になる** — Nerd Fonts でないフォントです。`USE_ICONS=0` にするか、`I_*` 変数を別のグリフに差し替えてください。
+- **アイコンが豆腐（□）になる** — Nerd Fonts でないフォントです。`USE_ICONS=0` にするか、グリフを差し替えてください。
 - **Git 情報が出ない** — Git リポジトリ内でのみ表示されます。
-- **行が折り返す** — `COLUMNS` が取得できていない可能性があります。`settings.json` のコマンドを `COLUMNS=$(tput cols) ~/.claude/statusline.sh` のようにすると確実です。
+- **行が折り返す** — 端末幅が取得できていない可能性があります。シェル版では `settings.json` のコマンドを `COLUMNS=$(tput cols) ~/.claude/statusline.sh` のようにすると確実です。Go 版は制御端末から直接読むため通常は不要です。
 
 ## ライセンス
 
