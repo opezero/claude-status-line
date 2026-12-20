@@ -43,7 +43,7 @@ payload() {
   cat <<JSON
 {
   "model": {"display_name": "Opus 5 (1M context)"},
-  "context_window": {"context_window_size": 1000000, "used_percentage": $ctx_pct},
+  "context_window": {"context_window_size": 1000000, "used_percentage": $ctx_pct, "total_input_tokens": 148200},
   "cost": {"total_duration_ms": $dur, "total_lines_added": 142, "total_lines_removed": 18},
   "effort": {"level": "xhigh"},
   "thinking": {"enabled": true},
@@ -67,6 +67,10 @@ run_case 'コンテキスト 100%'       "$(payload 100)"                   "${w
 run_case '小数の四捨五入 (49.5%)'  "$(payload 49.5)"                  "${wide[@]}"
 run_case '枠の逼迫 (88%)'          "$(payload 37 5040000 88 44)"      "${wide[@]}"
 run_case '枯渇ペース警告'          "$(payload 37 5040000 88 44 $((now + 12600)) $((now + 120000)))" "${wide[@]}"
+run_case '7d 枠が先に尽きる'       "$(payload 37 5040000 10 50 $((now + 11400)) $((now + 390000)))" "${wide[@]}"
+run_case '両方の枠が先に尽きる'    "$(payload 37 5040000 95 90 $((now + 11400)) $((now + 390000)))" "${wide[@]}"
+run_case '枠を使い切った'          "$(payload 37 5040000 100 100 $((now + 11400)) $((now + 390000)))" "${wide[@]}"
+run_case '7d 警告 + 狭い端末 (60)' "$(payload 37 5040000 10 50 $((now + 11400)) $((now + 390000)))" COLUMNS=60 COLORTERM=truecolor
 run_case 'リセット直後'            "$(payload 37 5040000 2 4 $((now + 17900)) $((now + 603000)))" "${wide[@]}"
 run_case 'リセット済み'            "$(payload 37 5040000 90 90 $((now - 10)) $((now - 10)))"       "${wide[@]}"
 run_case '経過 1 秒未満'           "$(payload 37 800)"                "${wide[@]}"
@@ -85,8 +89,19 @@ run_case 'NO_COLOR'                "$(payload)"                       COLUMNS=12
 
 run_case '空の JSON'   '{}'                                            "${wide[@]}"
 run_case '最小構成'    '{"model":{"display_name":"Sonnet 5"},"cwd":"/tmp"}' "${wide[@]}"
-run_case '200k 超過'   '{"model":{"display_name":"Opus 5 (1M context)"},"context_window":{"context_window_size":1000000,"used_percentage":24,"exceeds_200k_tokens":true},"cwd":"/tmp"}' "${wide[@]}"
-run_case '200k 超過 (トップレベル)' '{"model":{"display_name":"Opus 5"},"context_window":{"used_percentage":24,"exceeds_200k_tokens":false},"exceeds_200k_tokens":true,"cwd":"/tmp"}' "${wide[@]}"
+run_case '初回応答の前 (null)' '{"model":{"display_name":"Opus 5.5"},"context_window":{"context_window_size":1000000,"total_input_tokens":0,"used_percentage":null,"current_usage":null},"cwd":"/tmp"}' "${wide[@]}"
+run_case '5h 枠なし'   '{"model":{"display_name":"Opus 5.5"},"cwd":"/tmp","rate_limits":{"seven_day":{"used_percentage":22,"resets_at":'$((now + 440000))'}}}' "${wide[@]}"
+run_case '7d 枠なし'   '{"model":{"display_name":"Opus 5.5"},"cwd":"/tmp","rate_limits":{"five_hour":{"used_percentage":0,"resets_at":'$((now + 11400))'}}}' "${wide[@]}"
+# cache_case <名前> <warm> <caching_observed> <recache_tokens_if_cold> <実トークン数>
+cache_case() {
+  run_case "$1" '{"model":{"display_name":"Opus 5.5"},"cwd":"/tmp","context_window":{"context_window_size":1000000,"used_percentage":37,"total_input_tokens":'$5'},"prompt_cache":{"warm":'$2',"caching_observed":'$3',"recache_tokens_if_cold":'$4'}}' "${wide[@]}"
+}
+cache_case 'キャッシュ有効'       true  true  148200  148200
+cache_case 'キャッシュ失効'       false true  148200  148200
+cache_case 'キャッシュ未使用'     false false 148200  148200
+cache_case '圧縮直後 (null)'      false true  null    148200
+cache_case 'トークン 1000 未満'   true  true  999     999
+cache_case 'トークン 1M 以上'     true  true  1234567 1234567
 run_case 'fast mode'   '{"model":{"display_name":"Opus 5"},"fast_mode":true,"effort":{"level":"low"},"cwd":"/tmp"}' "${wide[@]}"
 run_case 'thinking のみ' '{"model":{"display_name":"Opus 5"},"thinking":{"enabled":true},"cwd":"/tmp"}' "${wide[@]}"
 run_case '差分なし'    '{"model":{"display_name":"Opus 5"},"cost":{"total_lines_added":0,"total_lines_removed":0},"cwd":"/tmp"}' "${wide[@]}"

@@ -40,19 +40,23 @@ func line1(s state, cfg config, t theme, ic icons, showEffort bool) string {
 		model = model[:i]
 	}
 
-	// 1M モデルで 200k を超えると課金レート帯が変わるので、ラベルの色で知らせる
-	labelColor := t.l3
-	if s.premium {
-		labelColor = t.warn
-	}
-
 	var b strings.Builder
 	if ic.model != "" {
 		b.WriteString(t.l2 + ic.model + t.reset + " ")
 	}
-	b.WriteString(t.bold + t.l1 + model + t.reset + " " + labelColor + ctxLabel(s.ctxSize) + t.reset)
+	b.WriteString(t.bold + t.l1 + model + t.reset + " " + t.l3 + ctxLabel(s.ctxSize) + t.reset)
 	b.WriteString("  " + t.bar(s.ctxPct, cfg.ctxBarCells) + " " +
 		t.emphasis(s.ctxPct, cfg.ctxWarn) + t.grad(s.ctxPct) + strconv.Itoa(s.ctxPct) + t.l3 + "%" + t.reset)
+
+	// 使用率の分母は自動圧縮が走る位置で、コンテキスト長とは限らない。実数を添えて誤読を防ぐ。
+	// キャッシュが失効していると次の 1 回でこの量をまるごと書き直すので、そのときだけ警告色にする
+	if s.ctxTokens > 0 {
+		if s.cacheCold {
+			b.WriteString(" " + t.warn + fmtTokens(s.ctxTokens) + " cold" + t.reset)
+		} else {
+			b.WriteString(" " + t.l3 + fmtTokens(s.ctxTokens) + t.reset)
+		}
+	}
 
 	if s.elapsed != "" {
 		b.WriteString("  ")
@@ -89,16 +93,16 @@ func modeLabel(s state) string {
 // 2行目: プロジェクト / Git / 差分 / レートリミット
 // ==================================================================
 func line2(s state, cfg config, t theme, ic icons, now int64, git gitInfo, showDiff, showReset bool) string {
-	pace5 := paceOf(s.rl5.pct, s.rl5.reset, fiveHourWindow, now)
-	pace7 := paceOf(s.rl7.pct, s.rl7.reset, sevenDayWindow, now)
+	left5 := exhaustOf(s.rl5.pct, s.rl5.reset, fiveHourWindow, now)
+	left7 := exhaustOf(s.rl7.pct, s.rl7.reset, sevenDayWindow, now)
 
 	// 枯渇ペースの警告が出るときは、そちらに視線を集めるため差分表示を譲る。
 	// 両方の枠で警告が出る最悪ケースはプロジェクト名も詰めて 80 桁に収める。
 	warns := 0
-	if pace5 > 100 {
+	if left5 >= 0 {
 		warns++
 	}
-	if pace7 > 100 {
+	if left7 >= 0 {
 		warns++
 	}
 	if warns >= 1 {
@@ -132,13 +136,19 @@ func line2(s state, cfg config, t theme, ic icons, now int64, git gitInfo, showD
 			t.l3 + "/" + t.bad + "-" + strconv.FormatInt(s.linesDel, 10) + t.reset)
 	}
 
-	b.WriteString("   " + rateLimitPart(t, cfg, "5h", s.rl5, pace5, now, showReset))
-	b.WriteString("  " + rateLimitPart(t, cfg, "7d", s.rl7, pace7, now, showReset))
+	sep := "   "
+	if s.rl5.known {
+		b.WriteString(sep + rateLimitPart(t, cfg, "5h", s.rl5, left5, now, showReset))
+		sep = "  "
+	}
+	if s.rl7.known {
+		b.WriteString(sep + rateLimitPart(t, cfg, "7d", s.rl7, left7, now, showReset))
+	}
 	return b.String()
 }
 
 // rateLimitPart はレートリミット 1 枠分（コンテキストと同じバー言語で描く）。
-func rateLimitPart(t theme, cfg config, label string, w window, pace int, now int64, showReset bool) string {
+func rateLimitPart(t theme, cfg config, label string, w window, left, now int64, showReset bool) string {
 	var b strings.Builder
 	b.WriteString(t.l3 + label + t.reset + " " + t.bar(w.pct, cfg.rlBarCells) + " ")
 	b.WriteString(t.emphasis(w.pct, cfg.rlWarn) + t.grad(w.pct) + strconv.Itoa(w.pct) + t.l3 + "%" + t.reset)
@@ -146,8 +156,9 @@ func rateLimitPart(t theme, cfg config, label string, w window, pace int, now in
 	if (showReset || w.pct >= cfg.rlWarn) && w.reset > 0 {
 		b.WriteString(" " + t.until(w.reset, now))
 	}
-	if pace > 100 {
-		b.WriteString(" " + t.bad + "!" + fmtPace(pace) + t.l3 + "x" + t.reset)
+	// 使い切ったあとはリセットまでの時間だけが意味を持つので、0 のときは出さない
+	if left > 0 {
+		b.WriteString(" " + t.span(left, t.bad, "!"))
 	}
 	return b.String()
 }

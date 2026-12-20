@@ -18,10 +18,14 @@ type payload struct {
 	ContextWindow struct {
 		ContextWindowSize *float64 `json:"context_window_size"`
 		UsedPercentage    *float64 `json:"used_percentage"`
-		Exceeds200k       *bool    `json:"exceeds_200k_tokens"`
+		TotalInputTokens  *float64 `json:"total_input_tokens"`
 	} `json:"context_window"`
-	Exceeds200k *bool `json:"exceeds_200k_tokens"`
-	Cost        struct {
+	PromptCache struct {
+		Warm                *bool    `json:"warm"`
+		CachingObserved     *bool    `json:"caching_observed"`
+		RecacheTokensIfCold *float64 `json:"recache_tokens_if_cold"`
+	} `json:"prompt_cache"`
+	Cost struct {
 		TotalDurationMs   *float64 `json:"total_duration_ms"`
 		TotalLinesAdded   *float64 `json:"total_lines_added"`
 		TotalLinesRemoved *float64 `json:"total_lines_removed"`
@@ -53,27 +57,32 @@ type rateLimit struct {
 }
 
 // window はレートリミットの 1 枠分。
+//
+// 枠は個別に欠けうる（初回応答の前、リセット直後、5 時間枠の無い Ultra プランなど）。
+// 0% と区別するため、入力に無かった枠は known を false にして表示しない。
 type window struct {
+	known bool
 	pct   int   // 使用率（% / 四捨五入済み）
 	reset int64 // リセット時刻（unix 秒）。0 なら不明
 }
 
 // state は描画に必要な値だけを取り出したもの。
 type state struct {
-	model    string
-	ctxSize  int64
-	ctxPct   int
-	elapsed  string // "1.4h" / "13min" / "42s"。1 秒未満なら空
-	premium  bool   // 200k を超えて課金レート帯が変わっている
-	linesAdd int64
-	linesDel int64
-	effort   string
-	thinking bool
-	fast     bool
-	proj     string
-	cwd      string
-	rl5      window
-	rl7      window
+	model     string
+	ctxSize   int64
+	ctxPct    int    // 自動圧縮が走る位置までの使用率（自動圧縮が無効なら ctxSize に対する率）
+	ctxTokens int64  // コンテキストに載っている実トークン数。初回応答の前は 0
+	cacheCold bool   // キャッシュが失効済みで、次の 1 回で ctxTokens をほぼ書き直す
+	elapsed   string // "1.4h" / "13min" / "42s"。1 秒未満なら空
+	linesAdd  int64
+	linesDel  int64
+	effort    string
+	thinking  bool
+	fast      bool
+	proj      string
+	cwd       string
+	rl5       window
+	rl7       window
 }
 
 func parse(b []byte) (state, error) {
@@ -84,20 +93,24 @@ func parse(b []byte) (state, error) {
 	}
 
 	s := state{
-		model:    strOr(p.Model.DisplayName, "?"),
-		ctxSize:  int64(math.Floor(numOr(p.ContextWindow.ContextWindowSize, 200000))),
-		ctxPct:   roundPct(numOr(p.ContextWindow.UsedPercentage, 0)),
-		elapsed:  formatElapsed(numOr(p.Cost.TotalDurationMs, 0)),
-		premium:  boolOr(p.ContextWindow.Exceeds200k) || boolOr(p.Exceeds200k),
-		linesAdd: int64(math.Floor(numOr(p.Cost.TotalLinesAdded, 0))),
-		linesDel: int64(math.Floor(numOr(p.Cost.TotalLinesRemoved, 0))),
-		effort:   strOr(p.Effort.Level, ""),
-		thinking: boolOr(p.Thinking.Enabled),
-		fast:     boolOr(p.FastMode),
-		cwd:      firstStr(p.Cwd, p.Workspace.CurrentDir),
-		rl5:      newWindow(p.RateLimits.FiveHour),
-		rl7:      newWindow(p.RateLimits.SevenDay),
+		model:     strOr(p.Model.DisplayName, "?"),
+		ctxSize:   int64(math.Floor(numOr(p.ContextWindow.ContextWindowSize, 200000))),
+		ctxPct:    roundPct(numOr(p.ContextWindow.UsedPercentage, 0)),
+		elapsed:   formatElapsed(numOr(p.Cost.TotalDurationMs, 0)),
+		ctxTokens: int64(math.Floor(numOr(p.ContextWindow.TotalInputTokens, 0))),
+		linesAdd:  int64(math.Floor(numOr(p.Cost.TotalLinesAdded, 0))),
+		linesDel:  int64(math.Floor(numOr(p.Cost.TotalLinesRemoved, 0))),
+		effort:    strOr(p.Effort.Level, ""),
+		thinking:  boolOr(p.Thinking.Enabled),
+		fast:      boolOr(p.FastMode),
+		cwd:       firstStr(p.Cwd, p.Workspace.CurrentDir),
+		rl5:       newWindow(p.RateLimits.FiveHour),
+		rl7:       newWindow(p.RateLimits.SevenDay),
 	}
+
+	// caching_observed が false ならキャッシュ自体が使われていないので、失効とは呼ばない
+	c := p.PromptCache
+	s.cacheCold = boolOr(c.CachingObserved) && c.Warm != nil && !*c.Warm && numOr(c.RecacheTokensIfCold, 0) > 0
 
 	// プロジェクト名はリポジトリ名優先、無ければ project_dir か cwd の末尾。
 	if p.Workspace.Repo.Name != nil {
@@ -110,6 +123,7 @@ func parse(b []byte) (state, error) {
 
 func newWindow(r rateLimit) window {
 	return window{
+		known: r.UsedPercentage != nil,
 		pct:   roundPct(numOr(r.UsedPercentage, 0)),
 		reset: int64(math.Floor(numOr(r.ResetsAt, 0))),
 	}
