@@ -57,25 +57,40 @@ func TestParseProjectName(t *testing.T) {
 	}
 }
 
-func TestParsePremium(t *testing.T) {
+func TestParseCacheCold(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
 		want bool
 	}{
-		{"context_window 側", `{"context_window":{"exceeds_200k_tokens":true}}`, true},
-		{"トップレベルへのフォールバック", `{"context_window":{"exceeds_200k_tokens":false},"exceeds_200k_tokens":true}`, true},
-		{"どちらも false", `{"context_window":{"exceeds_200k_tokens":false},"exceeds_200k_tokens":false}`, false},
-		{"指定なし", `{}`, false},
+		{"失効済み", `{"prompt_cache":{"warm":false,"caching_observed":true,"recache_tokens_if_cold":45000}}`, true},
+		{"有効", `{"prompt_cache":{"warm":true,"caching_observed":true,"recache_tokens_if_cold":45000}}`, false},
+		{"キャッシュ未使用の環境", `{"prompt_cache":{"warm":false,"caching_observed":false,"recache_tokens_if_cold":45000}}`, false},
+		{"圧縮直後で書き直し量が不明", `{"prompt_cache":{"warm":false,"caching_observed":true,"recache_tokens_if_cold":null}}`, false},
+		{"初回応答の前", `{}`, false},
 	}
 	for _, c := range cases {
 		s, err := parse([]byte(c.in))
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if s.premium != c.want {
-			t.Errorf("%s: premium = %v, want %v", c.name, s.premium, c.want)
+		if s.cacheCold != c.want {
+			t.Errorf("%s: cacheCold = %v, want %v", c.name, s.cacheCold, c.want)
 		}
+	}
+}
+
+// 枠が欠けているのと 0% は別物として扱う。
+func TestParseRateLimitPresence(t *testing.T) {
+	s, err := parse([]byte(`{"rate_limits":{"seven_day":{"used_percentage":0,"resets_at":1700440000}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.rl5.known {
+		t.Error("入力に無い 5h 枠が known になっている")
+	}
+	if !s.rl7.known || s.rl7.pct != 0 {
+		t.Errorf("0%% の 7d 枠が読めていない: %+v", s.rl7)
 	}
 }
 
@@ -115,7 +130,7 @@ func TestModeLabel(t *testing.T) {
 		{"全部", state{effort: "low", thinking: true, fast: true}, "low+think fast"},
 	}
 	for _, c := range cases {
-		if got := modeLabel(c.s); got != c.want {
+		if got := (theme{noColor: true}).modeLabel(c.s); got != c.want {
 			t.Errorf("%s: modeLabel = %q, want %q", c.name, got, c.want)
 		}
 	}

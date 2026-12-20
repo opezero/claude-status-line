@@ -78,43 +78,31 @@ func TestSplitElapsed(t *testing.T) {
 	}
 }
 
-func TestPaceOf(t *testing.T) {
+func TestExhaustOf(t *testing.T) {
 	const now = 1_700_000_000
+	const day = 86400
 	cases := []struct {
 		name   string
 		pct    int
 		reset  int64
 		window int64
-		want   int
+		want   int64
 	}{
-		{"リセット時刻が不明", 50, 0, fiveHourWindow, 0},
-		{"ウィンドウ外", 50, now + fiveHourWindow + 100, fiveHourWindow, 0},
-		{"経過が浅い", 50, now + 17500, fiveHourWindow, 0},
-		{"ちょうど使い切るペース", 70, now + 5400, fiveHourWindow, 100},
-		{"枯渇ペース", 88, now + 5400, fiveHourWindow, 125},
-		{"余裕がある", 20, now + 9000, fiveHourWindow, 40},
-		{"リセット済み", 90, now - 10, fiveHourWindow, 90},
+		{"リセット時刻が不明", 50, 0, fiveHourWindow, -1},
+		{"ウィンドウ外", 50, now + fiveHourWindow + 100, fiveHourWindow, -1},
+		{"経過が浅い", 50, now + 17500, fiveHourWindow, -1},
+		{"未使用", 0, now + 9000, fiveHourWindow, -1},
+		{"余裕がある", 20, now + 9000, fiveHourWindow, -1},
+		{"ちょうど使い切るペース", 70, now + 5400, fiveHourWindow, -1},
+		{"リセット済み", 90, now - 10, fiveHourWindow, -1},
+		{"5h 枠が先に尽きる", 88, now + 5400, fiveHourWindow, 1718},
+		// 2.5 日で 50% 使ったので、残り 50% も 2.5 日で尽きる（リセットは 4.5 日後）
+		{"7d 枠が先に尽きる", 50, now + 4.5*day, sevenDayWindow, 2.5 * day},
+		{"使い切った", 100, now + 5400, fiveHourWindow, 0},
 	}
 	for _, c := range cases {
-		if got := paceOf(c.pct, c.reset, c.window, now); got != c.want {
-			t.Errorf("%s: paceOf(%d, ...) = %d, want %d", c.name, c.pct, got, c.want)
-		}
-	}
-}
-
-func TestFmtPace(t *testing.T) {
-	cases := []struct {
-		in   int
-		want string
-	}{
-		{101, "1.0"},
-		{125, "1.2"},
-		{290, "2.9"},
-		{1000, "10.0"},
-	}
-	for _, c := range cases {
-		if got := fmtPace(c.in); got != c.want {
-			t.Errorf("fmtPace(%d) = %q, want %q", c.in, got, c.want)
+		if got := exhaustOf(c.pct, c.reset, c.window, now); got != c.want {
+			t.Errorf("%s: exhaustOf(%d, ...) = %d, want %d", c.name, c.pct, got, c.want)
 		}
 	}
 }
