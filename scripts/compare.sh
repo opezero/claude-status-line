@@ -107,5 +107,32 @@ run_case 'thinking のみ' '{"model":{"display_name":"Opus 5"},"thinking":{"enab
 run_case '差分なし'    '{"model":{"display_name":"Opus 5"},"cost":{"total_lines_added":0,"total_lines_removed":0},"cwd":"/tmp"}' "${wide[@]}"
 run_case '半端なコンテキスト長' '{"model":{"display_name":"Opus 5"},"context_window":{"context_window_size":123456,"used_percentage":10},"cwd":"/tmp"}' "${wide[@]}"
 
+# ---- THEME=seed
+solo() { printf '{"model":{"display_name":"Opus 5.5"},"cwd":"/tmp","fast_mode":%s,"effort":{"level":"xhigh"},"context_window":{"context_window_size":1000000,"used_percentage":%s,"total_input_tokens":148200},"prompt_cache":{"warm":%s,"caching_observed":true,"recache_tokens_if_cold":9},"rate_limits":{"seven_day":{"used_percentage":%s,"resets_at":%s}}}' "$@"; }
+seed=("${wide[@]}" THEME=seed)
+run_case 'SEED 起動'                '{"model":{"display_name":"Opus 5.5"},"cwd":"/tmp"}' "${seed[@]}"
+run_case 'SEED 起動 (70)'           '{"model":{"display_name":"Opus 5.5"},"cwd":"/tmp"}' COLUMNS=70 COLORTERM=truecolor THEME=seed
+run_case 'SEED 枠が 2 つ'           "$(payload)"                                   "${seed[@]}"
+for used in 0 1 22 50 72 93 100; do
+  run_case "SEED 残量計 (使用 $used%)" "$(solo false "$used" true "$used" $((now + 390000)))" "${seed[@]}"
+  run_case "標準 枠が 1 つ ($used%)"   "$(solo false "$used" true "$used" $((now + 390000)))" "${wide[@]}"
+done
+run_case 'SEED 発動 (fast mode)'    "$(solo true 37 true 22 $((now + 115000)))"    "${seed[@]}"
+run_case 'SEED フェイズシフトダウン' "$(solo false 37 false 22 $((now + 115000)))"  "${seed[@]}"
+run_case 'SEED リセット済み'        "$(solo false 37 true 22 $((now - 10)))"       "${seed[@]}"
+run_case 'SEED リセット時刻が範囲外' "$(solo false 37 true 22 $((now + 700000)))"   "${seed[@]}"
+for c in 79 71 60 50; do
+  run_case "SEED 狭い端末 ($c)"     "$(solo true 37 true 50 $((now + 390000)))"    COLUMNS=$c COLORTERM=truecolor THEME=seed
+done
+long=$(mktemp -d)
+git -C "$long" init -q -b feature/a-rather-long-branch
+for c in 120 100 80; do
+  run_case "長いブランチ名 ($c)"     "$(solo false 37 true 50 $((now + 390000)) | sed "s|/tmp|$long|")" COLUMNS=$c COLORTERM=truecolor THEME=seed
+done
+run_case 'SEED 8 色端末'            "$(solo true 72 true 50 $((now + 390000)))"    COLUMNS=120 THEME=seed
+run_case 'SEED 8 色 + 失効'         "$(solo true 72 false 50 $((now + 390000)))"   COLUMNS=120 THEME=seed
+run_case 'SEED NO_COLOR'            "$(solo true 72 true 50 $((now + 390000)))"    COLUMNS=120 THEME=seed NO_COLOR=1
+run_case '知らないテーマは標準扱い' "$(solo true 72 true 50 $((now + 390000)))"    "${wide[@]}" THEME=zeta
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

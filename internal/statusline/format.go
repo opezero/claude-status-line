@@ -60,6 +60,20 @@ func (t theme) span(d int64, color, prefix string) string {
 	}
 }
 
+// markOf は、枠のウィンドウのうち時間がどのマスまで過ぎたかを返す。分からなければ -1。
+// remaining なら逆に、何マス分の時間が残っているかを返す（残量計用）。
+func markOf(reset, window, now int64, cells int, remaining bool) int {
+	left := reset - now
+	if reset <= 0 || left > window {
+		return -1
+	}
+	span := max(left, 0)
+	if !remaining {
+		span = window - span
+	}
+	return min(int(span*int64(cells)/window), cells-1)
+}
+
 // exhaustOf は、これまでの平均ペースで使い続けたとき枠が尽きるまでの秒数を返す。
 //
 // resets_at からウィンドウ内で何秒経過したかが逆算できるので、

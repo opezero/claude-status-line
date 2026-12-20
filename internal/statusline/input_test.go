@@ -130,7 +130,7 @@ func TestModeLabel(t *testing.T) {
 		{"全部", state{effort: "low", thinking: true, fast: true}, "low+think fast"},
 	}
 	for _, c := range cases {
-		if got := modeLabel(c.s); got != c.want {
+		if got := (theme{noColor: true}).modeLabel(c.s); got != c.want {
 			t.Errorf("%s: modeLabel = %q, want %q", c.name, got, c.want)
 		}
 	}

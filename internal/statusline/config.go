@@ -12,6 +12,7 @@ import (
 type config struct {
 	ctxBarCells int  // コンテキストバーのマス数
 	rlBarCells  int  // レートリミットバーのマス数
+	rlSoloCells int  // 枠が 1 つだけのとき（Ultra など）のマス数。0 なら伸ばさない
 	ctxWarn     int  // この % 以上でコンテキストを強調
 	rlWarn      int  // この % 以上でレートリミットを強調
 	projMaxLen  int  // プロジェクト名の最大表示幅
@@ -22,6 +23,7 @@ func loadConfig() config {
 	return config{
 		ctxBarCells: envInt("CTX_BAR_CELLS", 12),
 		rlBarCells:  envInt("RL_BAR_CELLS", 5),
+		rlSoloCells: envInt("RL_SOLO_CELLS", 16),
 		ctxWarn:     envInt("CTX_WARN", 90),
 		rlWarn:      envInt("RL_WARN", 85),
 		projMaxLen:  envInt("PROJ_MAXLEN", 24),
